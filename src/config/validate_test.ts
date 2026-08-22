@@ -1,5 +1,5 @@
 import { assertEquals } from "@std/assert";
-import { validateConfig } from "./validate.ts";
+import { normalizeEncryptedFileNames, validateConfig } from "./validate.ts";
 import type { StackctlConfig } from "./types.ts";
 
 function makeConfig(overrides?: Partial<StackctlConfig>): StackctlConfig {
@@ -109,4 +109,42 @@ Deno.test("validateConfig: multiple errors returned at once", () => {
   });
   const errors = validateConfig(config);
   assertEquals(errors.length >= 3, true);
+});
+
+Deno.test("normalizeEncryptedFileNames: undefined uses the default", () => {
+  assertEquals(normalizeEncryptedFileNames(undefined), {
+    filenames: [".env.enc"],
+    errors: [],
+  });
+});
+
+Deno.test("normalizeEncryptedFileNames: deduplicates case-sensitively", () => {
+  const result = normalizeEncryptedFileNames([
+    ".env.enc",
+    ".env.enc",
+    "Laravel.env.enc",
+  ]);
+
+  assertEquals(result.filenames, [".env.enc", "Laravel.env.enc"]);
+  assertEquals(result.errors, []);
+});
+
+Deno.test("normalizeEncryptedFileNames: rejects invalid entries", () => {
+  const result = normalizeEncryptedFileNames([
+    "",
+    "   ",
+    "nested/.env.enc",
+    "nested\\.env.enc",
+    ".env",
+  ]);
+
+  assertEquals(result.filenames, []);
+  assertEquals(result.errors.length, 5);
+});
+
+Deno.test("normalizeEncryptedFileNames: rejects empty arrays", () => {
+  const result = normalizeEncryptedFileNames([]);
+
+  assertEquals(result.filenames, []);
+  assertEquals(result.errors.length, 1);
 });

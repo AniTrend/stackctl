@@ -1,7 +1,7 @@
 /**
  * Tests for the full stack generation pipeline.
  */
-import { assertEquals, assertStringIncludes } from "@std/assert";
+import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { parse as parseYaml } from "@std/yaml";
 import { generateStacks } from "./generate.ts";
 import type { GenerateOptions } from "./generate.ts";
@@ -67,6 +67,7 @@ Deno.test("generateStacks: single stack dry-run returns content", async () => {
   const options: GenerateOptions = {
     stacks: ["platform"],
     repoRoot: tmp,
+    networkName: "traefik-public",
     dryRun: true,
   };
 
@@ -94,6 +95,7 @@ Deno.test("generateStacks: writes files when not dry-run", async () => {
   const options: GenerateOptions = {
     stacks: ["platform"],
     repoRoot: tmp,
+    networkName: "traefik-public",
     outputDir: `${tmp}/stacks`,
     dryRun: false,
   };
@@ -144,6 +146,7 @@ Deno.test("generateStacks: generates all stacks when no filter", async () => {
 
   const options: GenerateOptions = {
     repoRoot: tmp,
+    networkName: "traefik-public",
     dryRun: true,
   };
 
@@ -167,6 +170,7 @@ Deno.test("generateStacks: reports error for nonexistent stack", async () => {
   const options: GenerateOptions = {
     stacks: ["nonexistent"],
     repoRoot: tmp,
+    networkName: "traefik-public",
     dryRun: true,
   };
 
@@ -183,6 +187,7 @@ Deno.test("generateStacks: warnings for empty repo", async () => {
 
   const options: GenerateOptions = {
     repoRoot: tmp,
+    networkName: "traefik-public",
     dryRun: true,
   };
 
@@ -198,7 +203,12 @@ Deno.test("generateStacks: output contains default network", async () => {
   const tmp = await makeTempDir();
   await createFixture(tmp);
 
-  const result = await generateStacks({ stacks: ["platform"], repoRoot: tmp, dryRun: true });
+  const result = await generateStacks({
+    stacks: ["platform"],
+    repoRoot: tmp,
+    networkName: "traefik-public",
+    dryRun: true,
+  });
 
   const content = result.generated["platform"];
   assertStringIncludes(content, "networks:");
@@ -213,7 +223,12 @@ Deno.test("generateStacks: output includes named volumes as external", async () 
   const tmp = await makeTempDir();
   await createFixture(tmp);
 
-  const result = await generateStacks({ stacks: ["platform"], repoRoot: tmp, dryRun: true });
+  const result = await generateStacks({
+    stacks: ["platform"],
+    repoRoot: tmp,
+    networkName: "traefik-public",
+    dryRun: true,
+  });
 
   const content = result.generated["platform"];
   assertStringIncludes(content, "volumes:");
@@ -244,7 +259,12 @@ Deno.test("generateStacks: services stripped of compose-only keys", async () => 
     ].join("\n"),
   );
 
-  const result = await generateStacks({ stacks: ["infra"], repoRoot: tmp, dryRun: true });
+  const result = await generateStacks({
+    stacks: ["infra"],
+    repoRoot: tmp,
+    networkName: "traefik-public",
+    dryRun: true,
+  });
 
   const content = result.generated["infra"];
   // container_name, restart, build must NOT appear
@@ -353,7 +373,12 @@ Deno.test("generateStacks: env_file paths keep their own source composeDir", asy
   const tmp = await makeTempDir();
   await createTwoServiceFixture(tmp);
 
-  const result = await generateStacks({ stacks: ["platform"], repoRoot: tmp, dryRun: true });
+  const result = await generateStacks({
+    stacks: ["platform"],
+    repoRoot: tmp,
+    networkName: "traefik-public",
+    dryRun: true,
+  });
   assertEquals(result.errors, []);
 
   const parsed = parseGenerated(result.generated["platform"]);
@@ -374,7 +399,12 @@ Deno.test("generateStacks: bind mounts keep their own source composeDir", async 
   const tmp = await makeTempDir();
   await createTwoServiceFixture(tmp);
 
-  const result = await generateStacks({ stacks: ["platform"], repoRoot: tmp, dryRun: true });
+  const result = await generateStacks({
+    stacks: ["platform"],
+    repoRoot: tmp,
+    networkName: "traefik-public",
+    dryRun: true,
+  });
   assertEquals(result.errors, []);
 
   const parsed = parseGenerated(result.generated["platform"]);
@@ -438,7 +468,12 @@ Deno.test("generateStacks: same service across sources normalized per-source bef
     ].join("\n"),
   );
 
-  const result = await generateStacks({ stacks: ["platform"], repoRoot: tmp, dryRun: true });
+  const result = await generateStacks({
+    stacks: ["platform"],
+    repoRoot: tmp,
+    networkName: "traefik-public",
+    dryRun: true,
+  });
   assertEquals(result.errors, []);
 
   const parsed = parseGenerated(result.generated["platform"]);
@@ -477,6 +512,7 @@ Deno.test("generateStacks: override-introduced relative paths normalize against 
   const result = await generateStacks({
     stacks: ["platform"],
     repoRoot: tmp,
+    networkName: "traefik-public",
     dryRun: true,
     overrides: ["overrides/prod.yml"],
   });
@@ -506,7 +542,12 @@ Deno.test("generateStacks + render: each service reads its own env file", async 
   const tmp = await makeTempDir();
   await createTwoServiceFixture(tmp);
 
-  const result = await generateStacks({ stacks: ["platform"], repoRoot: tmp, dryRun: true });
+  const result = await generateStacks({
+    stacks: ["platform"],
+    repoRoot: tmp,
+    networkName: "traefik-public",
+    dryRun: true,
+  });
   assertEquals(result.errors, []);
 
   // Render the generated stack exactly like the CLI does (projectDir = repoRoot)
@@ -552,6 +593,7 @@ Deno.test("generateStacks: skips directories from skipDirs option", async () => 
   const result = await generateStacks({
     stacks: ["platform"],
     repoRoot: tmp,
+    networkName: "traefik-public",
     dryRun: true,
     skipDirs: ["vendor"],
   });
@@ -562,11 +604,249 @@ Deno.test("generateStacks: skips directories from skipDirs option", async () => 
   // The ignored directory is skipped even when generating all stacks
   const all = await generateStacks({
     repoRoot: tmp,
+    networkName: "traefik-public",
     dryRun: true,
     skipDirs: ["vendor"],
   });
   assertEquals(Object.keys(all.generated), ["platform"]);
   assertEquals(all.errors, []);
 
+  await Deno.remove(tmp, { recursive: true });
+});
+
+async function createNetworkStack(
+  repoRoot: string,
+  stackName: string,
+  serviceName: string,
+  serviceNetworks?: string,
+  networkMode?: string,
+): Promise<string> {
+  const serviceDir = `${repoRoot}/services/${serviceName}`;
+  await Deno.mkdir(serviceDir, { recursive: true });
+  const networks = serviceNetworks ? `    networks:\n${serviceNetworks}\n` : "";
+  const networkModeLine = networkMode ? `    network_mode: ${networkMode}\n` : "";
+  await writeFile(
+    serviceDir,
+    "docker-compose.yml",
+    [
+      `x-stack: ${stackName}`,
+      "services:",
+      `  ${serviceName}:`,
+      "    image: nginx:alpine",
+      networkModeLine.trimEnd(),
+      networks.trimEnd(),
+      "",
+    ].filter((line) => line.length > 0).join("\n"),
+  );
+  return serviceDir;
+}
+
+Deno.test("generateStacks: configured network replaces default and preserves private networks", async () => {
+  const tmp = await makeTempDir();
+  const serviceDir = await createNetworkStack(tmp, "platform", "web", "      - private");
+  await writeFile(
+    serviceDir,
+    "docker-compose.yml",
+    [
+      "x-stack: platform",
+      "services:",
+      "  web:",
+      "    image: nginx:alpine",
+      "    networks:",
+      "      - private",
+      "networks:",
+      "  default:",
+      "    name: source-default",
+      "  private:",
+      "    name: physical-private",
+      "    external: true",
+    ].join("\n"),
+  );
+
+  const result = await generateStacks({
+    stacks: ["platform"],
+    repoRoot: tmp,
+    networkName: "configured-public",
+    dryRun: true,
+  });
+  assertEquals(result.errors, []);
+
+  const parsed = parseGenerated(result.generated["platform"]);
+  assertEquals(parsed.networks, {
+    private: { name: "physical-private", external: true },
+    default: { name: "configured-public", external: true },
+  });
+  await Deno.remove(tmp, { recursive: true });
+});
+
+Deno.test("generateStacks: missing network name rejects generation", async () => {
+  const tmp = await makeTempDir();
+  await createFixture(tmp);
+  const result = await generateStacks({
+    stacks: ["platform"],
+    repoRoot: tmp,
+    dryRun: true,
+  } as GenerateOptions);
+  assertEquals(Object.keys(result.generated), []);
+  assertEquals(result.files, []);
+  assertEquals(result.errors, ['Stack "platform": networkName is required']);
+  await Deno.remove(tmp, { recursive: true });
+});
+
+Deno.test("generateStacks: preserves networks from fragments and overrides", async () => {
+  const tmp = await makeTempDir();
+  const serviceDir = await createNetworkStack(tmp, "platform", "web", "      - private");
+  await writeFile(
+    serviceDir,
+    "docker-compose.yml",
+    [
+      "x-stack: platform",
+      "services:",
+      "  web:",
+      "    image: nginx:alpine",
+      "    networks:",
+      "      - private",
+      "networks:",
+      "  private:",
+      "    name: physical-private",
+    ].join("\n"),
+  );
+  await writeFile(
+    serviceDir,
+    "swarm.fragment.yml",
+    ["networks:", "  fragment-private:", "    driver: bridge"].join("\n"),
+  );
+  await Deno.mkdir(`${tmp}/overrides`, { recursive: true });
+  await writeFile(
+    `${tmp}/overrides`,
+    "networks.yml",
+    ["networks:", "  override-private:", "    external: true"].join("\n"),
+  );
+
+  const result = await generateStacks({
+    stacks: ["platform"],
+    repoRoot: tmp,
+    networkName: "configured-public",
+    overrides: ["overrides/networks.yml"],
+    dryRun: true,
+  });
+  assertEquals(result.errors, []);
+  const parsed = parseGenerated(result.generated["platform"]);
+  assertEquals(Object.keys(parsed.networks ?? {}).sort(), [
+    "default",
+    "fragment-private",
+    "override-private",
+    "private",
+  ]);
+  await Deno.remove(tmp, { recursive: true });
+});
+
+Deno.test("generateStacks: dangling list and map refs omit invalid stack", async () => {
+  const tmp = await makeTempDir();
+  const serviceDir = await createNetworkStack(tmp, "platform", "web", "      - missing-list");
+  await writeFile(
+    serviceDir,
+    "docker-compose.yml",
+    [
+      "x-stack: platform",
+      "services:",
+      "  web:",
+      "    image: nginx:alpine",
+      "    networks:",
+      "      - missing-list",
+      "  api:",
+      "    image: nginx:alpine",
+      "    networks:",
+      "      missing-map: {}",
+    ].join("\n"),
+  );
+  const stalePath = `${tmp}/stacks/platform.yml`;
+  await Deno.mkdir(`${tmp}/stacks`, { recursive: true });
+  await Deno.writeTextFile(stalePath, "stale output");
+
+  const result = await generateStacks({
+    stacks: ["platform"],
+    repoRoot: tmp,
+    networkName: "configured-public",
+    outputDir: `${tmp}/stacks`,
+  });
+  assertEquals(Object.keys(result.generated), []);
+  assertEquals(result.files, []);
+  assertEquals(result.errors.length, 2);
+  assert(result.errors.every((error) => error.startsWith('Stack "platform":')));
+  assertEquals(await Deno.readTextFile(stalePath), "stale output");
+  await Deno.remove(tmp, { recursive: true });
+});
+
+Deno.test("generateStacks: network_mode without networks is allowed", async () => {
+  const tmp = await makeTempDir();
+  await createNetworkStack(tmp, "platform", "web", undefined, "host");
+  const result = await generateStacks({
+    stacks: ["platform"],
+    repoRoot: tmp,
+    networkName: "configured-public",
+    dryRun: true,
+  });
+  assertEquals(result.errors, []);
+  assertEquals(Object.keys(result.generated), ["platform"]);
+  await Deno.remove(tmp, { recursive: true });
+});
+
+Deno.test("generateStacks: network_mode with networks has distinct exclusivity error", async () => {
+  const tmp = await makeTempDir();
+  const serviceDir = await createNetworkStack(tmp, "platform", "web", "      - default", "host");
+  await writeFile(
+    serviceDir,
+    "docker-compose.yml",
+    [
+      "x-stack: platform",
+      "services:",
+      "  web:",
+      "    image: nginx:alpine",
+      "    network_mode: host",
+      "    networks:",
+      "      - default",
+    ].join("\n"),
+  );
+  const result = await generateStacks({
+    stacks: ["platform"],
+    repoRoot: tmp,
+    networkName: "configured-public",
+    dryRun: true,
+  });
+  assertEquals(Object.keys(result.generated), []);
+  assertEquals(result.errors.length, 1);
+  assertStringIncludes(
+    result.errors[0],
+    "Service web declares both network_mode and networks; these are mutually exclusive",
+  );
+  await Deno.remove(tmp, { recursive: true });
+});
+
+Deno.test("generateStacks: invalid stack does not block valid stack", async () => {
+  const tmp = await makeTempDir();
+  const invalidDir = await createNetworkStack(tmp, "invalid", "bad", "      - missing");
+  await writeFile(
+    invalidDir,
+    "docker-compose.yml",
+    [
+      "x-stack: invalid",
+      "services:",
+      "  bad:",
+      "    image: nginx",
+      "    networks: [missing]",
+    ].join("\n"),
+  );
+  await createNetworkStack(tmp, "valid", "good");
+
+  const result = await generateStacks({
+    repoRoot: tmp,
+    networkName: "configured-public",
+    dryRun: true,
+  });
+  assertEquals(Object.keys(result.generated), ["valid"]);
+  assertEquals(result.files.length, 1);
+  assertEquals(result.errors.length, 1);
+  assertStringIncludes(result.errors[0], 'Stack "invalid":');
   await Deno.remove(tmp, { recursive: true });
 });

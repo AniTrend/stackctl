@@ -147,6 +147,7 @@ export async function reloadStacks(options: ReloadOptions): Promise<ReloadResult
       dryRun: false, // write to stacks/ so render can read them
       overrides: allOverrides.length > 0 ? allOverrides : undefined,
       skipDirs: config.base.stack.skipDirectories,
+      networkName: config.base.stack.network,
     });
 
     // Report generation errors

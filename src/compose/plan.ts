@@ -10,6 +10,7 @@
  * All secrets operations only discover/locate files without decryption.
  */
 import { resolveConfig } from "../config/load.ts";
+import { normalizeEncryptedFileNames } from "../config/validate.ts";
 import { discoverComposeFiles } from "./discover.ts";
 import { generateStacks } from "./generate.ts";
 import type { ResolvedConfig } from "../config/types.ts";
@@ -212,6 +213,7 @@ async function planGeneration(
   repoRoot: string,
   targetStacks: string[],
   overrideEntries: (OverrideEntry | string)[],
+  networkName: string,
   skipDirs?: string[],
 ): Promise<PlanSection> {
   const items: string[] = [];
@@ -225,6 +227,7 @@ async function planGeneration(
     dryRun: true,
     overrides: overrideEntries,
     skipDirs,
+    networkName,
   });
 
   items.push(
@@ -432,7 +435,7 @@ async function planEnv(
  * and which cleanup actions would be scheduled, but NEVER actually decrypts.
  */
 async function planSecrets(
-  _config: ResolvedConfig,
+  config: ResolvedConfig,
   operation: string,
   repoRoot: string,
 ): Promise<PlanSection> {
@@ -442,12 +445,16 @@ async function planSecrets(
   try {
     const secretsMod = await import("../secrets/mod.ts");
     const findEncryptedEnvFiles = secretsMod.findEncryptedEnvFiles;
+    const encryptedFileNames =
+      normalizeEncryptedFileNames(config.base.secrets?.encryptedFileName).filenames;
 
     if (
       operation === "secrets deploy" || operation.startsWith("secrets deploy")
     ) {
       // SAFETY: We only discover files — never decrypt
-      const encryptedFiles = findEncryptedEnvFiles ? await findEncryptedEnvFiles(repoRoot) : [];
+      const encryptedFiles = findEncryptedEnvFiles
+        ? await findEncryptedEnvFiles(repoRoot, encryptedFileNames)
+        : [];
       const decryptedFiles: string[] = [];
 
       items.push(
@@ -502,7 +509,9 @@ async function planSecrets(
     }
 
     // General secrets info (no decryption)
-    const encryptedFiles = findEncryptedEnvFiles ? await findEncryptedEnvFiles(repoRoot) : [];
+    const encryptedFiles = findEncryptedEnvFiles
+      ? await findEncryptedEnvFiles(repoRoot, encryptedFileNames)
+      : [];
     items.push(
       `Encrypted files discovered: ${encryptedFiles.length}`,
     );
@@ -616,6 +625,7 @@ export async function planOperation(
       repoRoot,
       targetStacks,
       overrideEntries,
+      config.base.stack.network,
       skipDirs,
     );
     result.sections.push(genSection);
@@ -638,6 +648,7 @@ export async function planOperation(
       dryRun: true,
       overrides: overrideEntries,
       skipDirs,
+      networkName: config.base.stack.network,
     });
     const renderSection = await planRender(
       genResult.generated,

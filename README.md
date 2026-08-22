@@ -150,7 +150,17 @@ stack:
 
 With `--profile production`, the resolved config is built from all five files above: `names`
 becomes `[web, worker, cron]` (the profile's list replaces the base list, so any base-only
-entries are dropped) and `network` ends up as `acme-prod-network` (later layers win).
+entries are dropped) and `network` ends up as `acme-prod-network` (later layers win). The resolved
+`stack.network` value is consumed by generation as the physical name of the external logical
+`default` network. Source-defined non-default networks are preserved, while the config value wins
+if a source defines the logical `default` network. `stack.networkDriver` is reserved for future use
+and does not affect generated output in this release.
+
+Generation validates service network references against the final top-level declarations. A service
+that references an undeclared network produces an error and the stack is not generated, written, or
+deployed. A service that declares both `network_mode` (e.g. `host`) and explicit `networks` produces
+an error because Docker Compose considers these mutually exclusive. Services using `network_mode`
+without explicit `networks` are allowed and skip network validation.
 
 ### Precedence
 
@@ -173,9 +183,10 @@ invocation resolves to.
 ### Ignoring directories (stack.skipDirectories)
 
 `stack.skipDirectories` is the supported project ignore mechanism. Compose discovery walks the
-repository for `docker-compose.yml`/`docker-compose.yaml` files that declare `x-stack` metadata;
-any compose file found under a directory whose name is listed here is filtered out of the
-discovery result, so it is never generated or deployed:
+repository recursively, but only considers files named exactly `docker-compose.yml` or
+`docker-compose.yaml`, and only when they declare `x-stack` metadata. Any matching compose file
+found under a directory whose name is listed here is filtered out of the discovery result, so it
+is never generated or deployed:
 
 ```yaml
 # .stackctl
@@ -192,6 +203,26 @@ Names are matched against any path segment, so `vendor` skips both `vendor/` and
 performs discovery (`generate`, `render`, `up`, `down`, `status`, `health`, `logs`, `sync`,
 `reload`, `plan`, `secrets`) honors the setting; `stackctl plan` prints the configured skip
 list when one is set.
+
+`stack.directory` is used by `doctor` and `sync` to locate generated stack files. It is not the
+generation destination: `generate` writes to `<repoRoot>/stacks` by default, or to the directory
+provided with `--output-dir`.
+
+`secrets.encryptedFileName` accepts one encrypted dotenv filename or a list of filenames. Secrets
+commands discover all configured filenames recursively, subject to their usual skipped directories.
+When no `.stackctl` config file exists, encrypt, decrypt, clean, and check fall back to the default
+`[".env.enc"]` list. `secrets deploy` requires a valid `.stackctl` config. When `secrets encrypt`
+is run without explicit file arguments, it derives plaintext filenames by stripping `.enc` from
+each configured encrypted name (e.g. `.env.enc` -> `.env`, `laravel.env.enc` -> `laravel.env`),
+walks for those plaintext files, and encrypts only the ones that do not already have an encrypted
+counterpart.
+
+Env status, env audit, and `doctor` encrypted-file checks currently support only `.env.enc` and do
+not discover multiple configured encrypted filenames. This is a known limitation planned for a
+future release.
+
+The `doctor --fix-volumes` option is currently a stub. It reports that external volume handling is
+not yet implemented and does not create missing volumes.
 
 ### Override files (--override)
 

@@ -60,7 +60,8 @@ point.
    local overlays, and explicit override files into a validated `ResolvedConfig`.
 4. Compose workflows discover source compose files with `x-stack` metadata, load stack fragments,
    merge compose data, apply override files, transform service definitions for Swarm compatibility,
-   collect named volumes, and serialize stack YAML.
+   preserve non-default source networks while injecting the configured default network, validate
+   service network references, collect named volumes, and serialize stack YAML.
 5. Render workflows parse generated stack YAML, build service-specific interpolation scopes from the
    shell environment, `env_file` values, and inline service environment values, then substitute
    `${VAR}` and `$VAR` references.

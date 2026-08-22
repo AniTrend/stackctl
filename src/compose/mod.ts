@@ -8,5 +8,6 @@ export * from "./merge.ts";
 export * from "./override.ts";
 export * from "./transform.ts";
 export * from "./volumes.ts";
+export * from "./networks.ts";
 export { generateStacks } from "./generate.ts";
 export type { GenerateOptions, GenerateResult } from "./generate.ts";

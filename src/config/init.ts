@@ -61,7 +61,7 @@ stack:
   # Directories to skip during service discovery
   skipDirectories: []
   # External overlay network name for all stacks
-  network: ""
+  network: "traefik-public"
   # Network driver (default: "overlay")
   networkDriver: "overlay"
 
@@ -79,7 +79,7 @@ env:
 
 # (Optional) Secrets management with SOPS/age
 # secrets:
-#   encryptedFileName: ".env.enc"
+#   encryptedFileName: ".env.enc" # or a list of encrypted dotenv filenames
 
 # (Optional) Command-specific defaults
 # commands:
@@ -102,7 +102,7 @@ stack:
   directory: "stacks"
   names:
     - "app"
-  network: ""
+  network: "traefik-public"
 
 render:
   outputDirectory: ".rendered"
@@ -271,9 +271,9 @@ async function applyDetection(template: string, cwd: string): Promise<string> {
   }
 
   if (network) {
-    // Replace the empty network value
+    // Replace the template network value
     result = result.replace(
-      /\n\s+network: ""/,
+      /\n\s+network: "[^"]*"/,
       `\n    network: "${network}"`,
     );
   }

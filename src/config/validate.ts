@@ -13,6 +13,60 @@ export interface ValidationError {
   message: string;
 }
 
+/** Result of normalizing configured encrypted dotenv filenames. */
+export interface NormalizedEncryptedFileNames {
+  filenames: string[];
+  errors: ValidationError[];
+}
+
+/** Normalize and validate encrypted dotenv filenames. */
+export function normalizeEncryptedFileNames(
+  value: string | string[] | undefined,
+): NormalizedEncryptedFileNames {
+  if (value === undefined) {
+    return { filenames: [".env.enc"], errors: [] };
+  }
+
+  const values = typeof value === "string" ? [value] : value;
+  const filenames: string[] = [];
+  const errors: ValidationError[] = [];
+
+  if (values.length === 0) {
+    errors.push({
+      path: "secrets.encryptedFileName",
+      message: "secrets.encryptedFileName must contain at least one filename",
+    });
+  }
+
+  for (const filename of values) {
+    if (
+      filename.trim() === "" ||
+      filename.includes("/") ||
+      filename.includes("\\")
+    ) {
+      errors.push({
+        path: "secrets.encryptedFileName",
+        message: "secrets.encryptedFileName entries must be non-empty basename-only filenames",
+      });
+      continue;
+    }
+
+    if (!filename.endsWith(".enc")) {
+      errors.push({
+        path: "secrets.encryptedFileName",
+        message: `Encrypted filename must end in .enc: ${filename}`,
+      });
+      continue;
+    }
+
+    if (!filenames.includes(filename)) {
+      filenames.push(filename);
+    }
+  }
+
+  return { filenames, errors };
+}
+
 /**
  * Validate a merged config object. Returns all errors found.
  * An empty array indicates a valid config.
@@ -67,17 +121,8 @@ export function validateConfig(config: StackctlConfig): ValidationError[] {
   }
 
   // Secrets sub-fields
-  if (config.secrets) {
-    if (
-      !config.secrets.encryptedFileName ||
-      config.secrets.encryptedFileName.trim() === ""
-    ) {
-      errors.push({
-        path: "secrets.encryptedFileName",
-        message: "secrets.encryptedFileName must be a non-empty string",
-      });
-    }
-  }
+  const normalized = normalizeEncryptedFileNames(config.secrets?.encryptedFileName);
+  errors.push(...normalized.errors);
 
   return errors;
 }

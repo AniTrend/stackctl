@@ -20,7 +20,7 @@ import type {
   EncryptResult,
   ToolingStatus,
 } from "./types.ts";
-import { resolveConfig } from "../config/mod.ts";
+import { normalizeEncryptedFileNames, resolveConfig } from "../config/mod.ts";
 import { discoverComposeFiles } from "../compose/mod.ts";
 import { generateStacks } from "../compose/mod.ts";
 import type { GenerateOptions } from "../compose/mod.ts";
@@ -220,12 +220,16 @@ export async function decryptEnvFile(
 // ---------------------------------------------------------------------------
 
 /**
- * Discover all `.env.enc` files under the given directory.
+ * Discover configured encrypted dotenv files under the given directory.
  *
  * Skips node_modules, .git, and .rendered directories.
  */
-export async function findEncryptedEnvFiles(cwd: string): Promise<string[]> {
+export async function findEncryptedEnvFiles(
+  cwd: string,
+  filenames: string[],
+): Promise<string[]> {
   const files: string[] = [];
+  const names = new Set(filenames.length > 0 ? filenames : [".env.enc"]);
   for await (
     const entry of walk(cwd, {
       includeDirs: false,
@@ -233,10 +237,35 @@ export async function findEncryptedEnvFiles(cwd: string): Promise<string[]> {
       skip: [/(^|\/)\.(git|rendered)$/, /node_modules/],
     })
   ) {
-    if (entry.name === ".env.enc") {
+    if (names.has(entry.name)) {
       files.push(entry.path);
     }
   }
+  return files;
+}
+
+/** Discover configured plaintext dotenv files that still need encryption. */
+export async function findPlaintextEnvFilesToEncrypt(
+  cwd: string,
+  encryptedFileNames: string[],
+): Promise<string[]> {
+  const plaintextNames = new Set(
+    encryptedFileNames.map((filename) => filename.replace(/\.enc$/, "")),
+  );
+  const files: string[] = [];
+
+  for await (
+    const entry of walk(cwd, {
+      includeDirs: false,
+      includeFiles: true,
+      skip: [/(^|\/)\.(git|rendered)$/, /node_modules/],
+    })
+  ) {
+    if (plaintextNames.has(entry.name) && !(await exists(`${entry.path}.enc`))) {
+      files.push(entry.path);
+    }
+  }
+
   return files;
 }
 
@@ -322,10 +351,10 @@ export async function cleanDecryptedEnvFiles(
 // ---------------------------------------------------------------------------
 
 /**
- * Full deploy pipeline: decrypt .env.enc -> generate -> render -> deploy -> cleanup.
+ * Full deploy pipeline: decrypt configured env files -> generate -> render -> deploy -> cleanup.
  *
  * Steps:
- *   a. Find all `.env.enc` files
+ *   a. Find all configured encrypted env files
  *   b. Decrypt them to their `.env` locations
  *   c. Determine which stacks are affected (from service dirs)
  *   d. Generate, render, and deploy those stacks
@@ -340,18 +369,46 @@ export async function deployPipeline(
   const runner = options.processRunner ?? new RealProcessRunner(options.dryRun ?? false);
   const dryRun = options.dryRun ?? false;
 
+  // Resolve config before discovering encrypted files so discovery uses the
+  // configured filename list and config errors do not trigger decryption.
+  let config;
+  try {
+    config = await resolveConfig({
+      configPath: options.configPath,
+      profile: options.profile,
+      cwd: options.cwd,
+    });
+  } catch (err: unknown) {
+    result.errors.push(
+      `Config resolution failed: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    result.configError = true;
+    return result;
+  }
+
+  const normalized = normalizeEncryptedFileNames(config.base.secrets?.encryptedFileName);
+  if (normalized.errors.length > 0) {
+    result.errors.push(...normalized.errors.map((error) => `${error.path}: ${error.message}`));
+    result.configError = true;
+    return result;
+  }
+
   // ------------------------------------------------------------------
   // a. Find all encrypted .env files
   // ------------------------------------------------------------------
-  const envEncFiles = await findEncryptedEnvFiles(options.cwd);
+  const envEncFiles = await findEncryptedEnvFiles(options.cwd, normalized.filenames);
 
   if (envEncFiles.length === 0) {
-    result.warnings.push("No .env.enc files found. Nothing to decrypt.");
+    result.warnings.push(
+      `No ${normalized.filenames.join(", ")} file(s) found. Nothing to decrypt.`,
+    );
     return result;
   }
 
   if (dryRun) {
-    result.warnings.push(`[dry-run] Would decrypt ${envEncFiles.length} .env.enc file(s):`);
+    result.warnings.push(
+      `[dry-run] Would decrypt ${envEncFiles.length} configured encrypted env file(s):`,
+    );
     for (const f of envEncFiles) {
       result.warnings.push(`[dry-run]   ${f}`);
     }
@@ -418,21 +475,6 @@ export async function deployPipeline(
     return result;
   }
 
-  // Resolve config for the sync pipeline
-  let config;
-  try {
-    config = await resolveConfig({ profile: options.profile, cwd: options.cwd });
-  } catch (err: unknown) {
-    result.errors.push(
-      `Config resolution failed: ${err instanceof Error ? err.message : String(err)}`,
-    );
-    // Clean up before returning
-    if (!dryRun && decryptedFiles.length > 0) {
-      await cleanDecryptedEnvFiles(decryptedFiles, false, runner);
-    }
-    return result;
-  }
-
   const repoRoot = config.base.repoRoot ?? options.cwd;
 
   // ------------------------------------------------------------------
@@ -472,20 +514,13 @@ export async function deployPipeline(
       outputDir: undefined,
       dryRun: true, // in-memory only
       skipDirs: config.base.stack.skipDirectories,
+      networkName: config.base.stack.network,
     };
 
     const genResult = await generateStacks(genOptions);
 
     for (const w of genResult.warnings) result.warnings.push(w);
     for (const e of genResult.errors) result.errors.push(e);
-
-    if (genResult.errors.length > 0) {
-      // Clean up before returning
-      if (!dryRun && decryptedFiles.length > 0) {
-        await cleanDecryptedEnvFiles(decryptedFiles, false, runner);
-      }
-      return result;
-    }
 
     // Render and deploy each stack
     for (const [stackName, yamlContent] of Object.entries(genResult.generated)) {

@@ -20,7 +20,8 @@ Core public entry points are:
   `applyOverrides(baseCompose, overrides, repoRoot)` in `override.ts`.
 - `stripComposeOnlyKeys`, `applyLoggingDefaults`, `rewriteEnvFile`, and `rewriteBindMountPaths` in
   `transform.ts`.
-- `collectAllNamedVolumes` and `collectNamedVolumes` in `volumes.ts`.
+- `collectAllNamedVolumes` and `collectNamedVolumes` in `volumes.ts`, plus
+  `collectAllServiceNetworkRefs` in `networks.ts`.
 - `reloadStacks(options: ReloadOptions): Promise<ReloadResult[]>` in `reload.ts`.
 - `sync(opts: SyncOptions): Promise<SyncResult>` in `sync.ts`.
 - `planOperation(opts: PlanOptions): Promise<PlanResult>` in `plan.ts`.
@@ -94,9 +95,10 @@ Generation, merging, overrides, transforms, and volume handling:
    named volumes. Short-form named volumes are sources that do not start with `.`, `/`, or `~`.
    Long-form named volumes require `type === "volume"` and a string `source`. The generated stack
    declares each deduplicated, sorted named volume as `{ external: true }`.
-7. The output stack always declares the default network as external `traefik-public`, emits services
-   when present, emits external named volumes when found, serializes with `@std/yaml.stringify`, and
-   writes `<outputDir>/<stackName>.yml` unless `dryRun` is enabled.
+7. The output stack preserves merged non-default networks and declares the configured default
+   network as external, emits services when present, emits external named volumes when found,
+   serializes with `@std/yaml.stringify`, and writes `<outputDir>/<stackName>.yml` unless `dryRun`
+   is enabled.
 
 Reload:
 

@@ -82,6 +82,7 @@ Deno.test("sync: detects match when canonical matches generated content", async 
   const genResult = await generateStacks({
     stacks: ["platform"],
     repoRoot: tmp,
+    networkName: "traefik-public",
     outputDir: undefined,
     dryRun: true,
   });

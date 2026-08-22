@@ -58,6 +58,7 @@ export async function sync(opts: SyncOptions): Promise<SyncResult> {
     outputDir: undefined,
     dryRun: true,
     skipDirs,
+    networkName: config.base.stack.network,
   });
 
   for (const w of genResult.warnings) result.warnings.push(w);

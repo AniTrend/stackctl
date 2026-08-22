@@ -55,8 +55,8 @@ export interface EnvConfig {
 }
 
 export interface SecretsConfig {
-  /** Encrypted dotenv file name (default: ".env.enc"). */
-  encryptedFileName?: string;
+  /** Encrypted dotenv file name(s) (default: [".env.enc"]). */
+  encryptedFileName?: string | string[];
 }
 
 export interface CommandsConfig {

@@ -29,6 +29,7 @@ const LOGGING_DEFAULTS: Record<string, unknown> = {
 
 /**
  * Remove keys from a service definition that are invalid in Docker Swarm mode.
+ * `network_mode` intentionally passes through and is validated by generation.
  */
 export function stripComposeOnlyKeys(service: ServiceDef): ServiceDef {
   const result: ServiceDef = {};

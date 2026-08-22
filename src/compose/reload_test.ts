@@ -723,6 +723,36 @@ Deno.test("reload: handles generation errors gracefully", async () => {
   }
 });
 
+Deno.test("reload: skips stale output when generation rejects a stack", async () => {
+  const { config, tmp, cleanup } = await setupProject([
+    { name: "platform", content: "v1" },
+  ]);
+  const stalePath = `${tmp}/stacks/platform.yml`;
+  const staleContent = await Deno.readTextFile(stalePath);
+  await Deno.writeTextFile(
+    `${tmp}/services/platform-svc/docker-compose.yml`,
+    [
+      "x-stack: platform",
+      "services:",
+      "  platform-svc:",
+      "    image: nginx:alpine",
+      "    networks: [missing]",
+    ].join("\n"),
+  );
+  const runner = deploySuccessRunner();
+
+  try {
+    const results = await reloadStacks({ config, runner, skipGenerate: false });
+    assertEquals(results.length, 1);
+    assertEquals(results[0].action, "error");
+    assertStringIncludes(results[0].error ?? "", 'Stack "platform":');
+    assertEquals(runner.commands, []);
+    assertEquals(await Deno.readTextFile(stalePath), staleContent);
+  } finally {
+    await cleanup();
+  }
+});
+
 Deno.test("reload: verifies rendered file content after deploy", async () => {
   const { config, tmp, cleanup } = await setupProject([
     { name: "platform", content: "after-reload" },

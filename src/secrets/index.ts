@@ -21,4 +21,5 @@ export {
   ensureTooling,
   findEncryptedEnvFiles,
   findEnvExampleFiles,
+  findPlaintextEnvFilesToEncrypt,
 } from "./mod.ts";

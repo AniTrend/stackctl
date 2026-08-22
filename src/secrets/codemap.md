@@ -3,10 +3,10 @@
 ## Responsibility
 
 The secrets module provides the public API and implementation for managing dotenv secret files with
-SOPS and age. It encrypts plaintext `.env` files to `.env.enc`, decrypts `.env.enc` files back to
-`.env` materialized files, verifies required external tooling, securely removes decrypted material,
-and runs the deploy pipeline that decrypts, generates stack compose data, renders environment
-substitutions, deploys with Docker, and cleans up decrypted files.
+SOPS and age. It encrypts plaintext dotenv files to `.enc` files, decrypts configured encrypted
+dotenv files back to plaintext materialized files, verifies required external tooling, securely
+removes decrypted material, and runs the deploy pipeline that decrypts, generates stack compose
+data, renders environment substitutions, deploys with Docker, and cleans up decrypted files.
 
 ## Design Patterns
 
@@ -32,13 +32,18 @@ substitutions, deploys with Docker, and cleans up decrypted files.
 3. Decryption accepts an encrypted source path, strips the `.enc` suffix for the plaintext output
    path, verifies the encrypted file exists, then runs
    `sops --decrypt --input-type dotenv --output-type dotenv --output <plainPath> <source>`.
-4. Discovery walks the working directory and collects files named `.env.enc` or `.env.example`,
-   skipping `.git`, `.rendered`, and `node_modules`.
-5. The deploy pipeline discovers `.env.enc` files, decrypts each one, derives affected stack names
-   from each encrypted file parent directory, resolves stack configuration, discovers compose files,
-   generates in-memory stack YAML, renders `${VAR}` placeholders against the repository context,
-   deploys each rendered stack with Docker, and finally cleans up every materialized `.env` file.
-6. Cleanup iterates materialized env files and invokes `shred -u <path>` through the runner. If that
+4. Discovery walks the working directory and collects configured encrypted dotenv filenames, or
+   `.env.enc` when the caller passes an empty list. It also discovers `.env.example` files, skipping
+   `.git`, `.rendered`, and `node_modules`. Plaintext encryption discovery derives names by
+   stripping `.enc` and excludes files with an existing encrypted counterpart.
+5. The deploy pipeline resolves config, discovers configured encrypted files, decrypts each one,
+   derives affected stack names from each encrypted file parent directory, resolves stack
+   configuration, discovers compose files, generates in-memory stack YAML, renders `${VAR}`
+   placeholders against the repository context, deploys each rendered stack with Docker, and finally
+   cleans up every materialized `.env` file.
+6. Secrets check resolves the configured encrypted filenames, reports matching encrypted files, and
+   then checks the SOPS and age tooling.
+7. Cleanup iterates materialized env files and invokes `shred -u <path>` through the runner. If that
    command does not succeed, it invokes `rm -f <path>` through the same runner.
 
 Age key generation is not implemented in this module. The code checks for the `age` binary but does

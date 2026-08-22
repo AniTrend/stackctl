@@ -1,7 +1,11 @@
 import { Command } from "@cliffy/command";
 import { VERSION } from "../version.ts";
-import { initConfig } from "../config/mod.ts";
-import { resolveConfig } from "../config/mod.ts";
+import {
+  discoverConfigFiles,
+  initConfig,
+  normalizeEncryptedFileNames,
+  resolveConfig,
+} from "../config/mod.ts";
 import { ExitCode } from "../config/types.ts";
 import { generateStacks } from "../compose/mod.ts";
 import { discoverComposeFiles } from "../compose/discover.ts";
@@ -46,9 +50,18 @@ import {
   encryptEnvFile,
   ensureTooling,
   findEncryptedEnvFiles,
+  findPlaintextEnvFilesToEncrypt,
 } from "../secrets/mod.ts";
 
 let exitCode = 0;
+
+/** Error raised when a secrets command cannot resolve its configuration. */
+class SecretConfigError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "SecretConfigError";
+  }
+}
 
 /**
  * Parse and execute CLI commands.
@@ -84,6 +97,45 @@ async function completeStackNames(): Promise<string[]> {
   } catch {
     return [];
   }
+}
+
+/** Resolve configured encrypted filenames, with a fallback for no-config repos. */
+async function resolveSecretEncryptedFileNames(
+  options: Record<string, unknown>,
+  cwd: string,
+): Promise<string[]> {
+  const profile = options.profile as string | undefined;
+  const configPath = options.config as string | undefined;
+  let configExists: boolean;
+  try {
+    configExists = configPath !== undefined ||
+      (await discoverConfigFiles({ cwd, profile })) !== null;
+  } catch (err: unknown) {
+    throw new SecretConfigError(
+      `Config discovery failed: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+
+  if (!configExists) {
+    return normalizeEncryptedFileNames(undefined).filenames;
+  }
+
+  let config;
+  try {
+    config = await resolveConfig({ configPath, profile, cwd });
+  } catch (err: unknown) {
+    throw new SecretConfigError(
+      `Config resolution failed: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+  const normalized = normalizeEncryptedFileNames(config.base.secrets?.encryptedFileName);
+  if (normalized.errors.length > 0) {
+    const details = normalized.errors.map((error) => `  ${error.path}: ${error.message}`).join(
+      "\n",
+    );
+    throw new SecretConfigError(`Config validation failed:\n${details}`);
+  }
+  return normalized.filenames;
 }
 
 /**
@@ -190,6 +242,7 @@ export function buildCli(): Command {
           dryRun,
           overrides: overrideFiles,
           skipDirs,
+          networkName: config.base.stack.network,
         };
 
         const result = await generateStacks(genOptions);
@@ -205,7 +258,6 @@ export function buildCli(): Command {
             console.error(`error: ${e}`);
           }
           exitCode = ExitCode.DriftOrValidation;
-          return;
         }
 
         if (dryRun) {
@@ -261,12 +313,12 @@ export function buildCli(): Command {
             ? (options.override as string).split(",").map((s: string) => s.trim())
             : undefined,
           skipDirs: config.base.stack.skipDirectories,
+          networkName: config.base.stack.network,
         });
 
         if (genResult.errors.length > 0) {
           for (const e of genResult.errors) console.error(`error: ${e}`);
           exitCode = ExitCode.DriftOrValidation;
-          return;
         }
 
         // 2. Render each generated stack
@@ -377,6 +429,7 @@ export function buildCli(): Command {
           dryRun: true,
           overrides: overrides,
           skipDirs: config.base.stack.skipDirectories,
+          networkName: config.base.stack.network,
         });
 
         for (const w of genResult.warnings) console.error(`warning: ${w}`);
@@ -384,10 +437,10 @@ export function buildCli(): Command {
 
         if (genResult.errors.length > 0) {
           exitCode = ExitCode.DriftOrValidation;
-          return;
         }
 
         // 3. Render and deploy each stack
+        const generationFailed = genResult.errors.length > 0;
         let deployFailed = false;
         const deployedStacks: string[] = [];
 
@@ -449,7 +502,7 @@ export function buildCli(): Command {
           }
         }
 
-        if (deployFailed) {
+        if (deployFailed || generationFailed) {
           exitCode = ExitCode.DriftOrValidation;
           return;
         }
@@ -1105,17 +1158,26 @@ export function buildCli(): Command {
     });
 
   // --- secrets (issue #7) ---
-  const secretsCmd = cli.command("secrets", "Manage SOPS/age encrypted secrets (dotenv).");
+  //
+  // Registered as a standalone Command instance: Cliffy 1.2.1 does not
+  // attach subcommands correctly when chained off the command returned by
+  // `cli.command(name, description)`, so the group is built separately and
+  // handed to the root tree (same pattern as service and CompletionsCommand).
+  const secretsCmd = new Command()
+    .name("secrets")
+    .description("Manage configured SOPS/age encrypted dotenv files.");
 
   // secrets encrypt
-  secretsCmd.command("encrypt", "Encrypt .env files to .env.enc using SOPS+age.")
+  secretsCmd.command("encrypt", "Encrypt configured dotenv files using SOPS+age.")
     .arguments("[files...:string]")
     .option("--dry-run", "Print planned actions without executing.")
     .action(async (options: Record<string, unknown>, ...fileArgs: string[]) => {
       try {
         if (options.dryRun) {
-          console.log("[dry-run] Would encrypt .env files using SOPS (dotenv format)");
+          console.log("[dry-run] Would encrypt configured dotenv files using SOPS (dotenv format)");
         }
+
+        const encryptedFileNames = await resolveSecretEncryptedFileNames(options, Deno.cwd());
 
         const runner = new RealProcessRunner(false);
 
@@ -1125,32 +1187,11 @@ export function buildCli(): Command {
         // Determine files to encrypt
         let files: string[] = fileArgs;
         if (files.length === 0) {
-          // Discover .env files that don't have .enc counterparts
-          const encFiles = await findEncryptedEnvFiles(Deno.cwd());
-          const encFileDirs = new Set(
-            encFiles.map((f) => f.replace(/\.enc$/, "")),
-          );
-
-          // Walk for .env files
-          const { walk } = await import("@std/fs");
-          const allEnv: string[] = [];
-          for await (
-            const entry of walk(Deno.cwd(), {
-              includeDirs: false,
-              includeFiles: true,
-              skip: [/(^|\/)\.(git|rendered)$/, /node_modules/],
-            })
-          ) {
-            if (entry.name === ".env") {
-              allEnv.push(entry.path);
-            }
-          }
-          // Only include .env files that don't have .enc counterparts yet
-          files = allEnv.filter((f) => !encFileDirs.has(f));
+          files = await findPlaintextEnvFilesToEncrypt(Deno.cwd(), encryptedFileNames);
         }
 
         if (files.length === 0) {
-          console.log("No .env files to encrypt.");
+          console.log("No configured dotenv files to encrypt.");
           return;
         }
 
@@ -1168,20 +1209,25 @@ export function buildCli(): Command {
         if (hasErrors) Deno.exit(ExitCode.DriftOrValidation);
       } catch (err: unknown) {
         console.error(`error: ${err instanceof Error ? err.message : String(err)}`);
-        Deno.exit(ExitCode.MissingDependency);
+        Deno.exit(
+          err instanceof SecretConfigError ? ExitCode.UserConfigError : ExitCode.MissingDependency,
+        );
       }
     });
 
   // secrets decrypt
-  secretsCmd.command("decrypt", "Decrypt .env.enc files to .env using SOPS+age.")
+  secretsCmd.command("decrypt", "Decrypt configured encrypted dotenv files using SOPS+age.")
     .arguments("[files...:string]")
     .option("--dry-run", "Print planned actions without executing.")
     .action(async (options: Record<string, unknown>, ...fileArgs: string[]) => {
       try {
         const dryRun = options.dryRun as boolean | undefined;
+        const encryptedFileNames = await resolveSecretEncryptedFileNames(options, Deno.cwd());
 
         if (dryRun) {
-          console.log("[dry-run] Would decrypt .env.enc files using SOPS (dotenv format)");
+          console.log(
+            "[dry-run] Would decrypt configured encrypted dotenv files using SOPS (dotenv format)",
+          );
         }
 
         const runner = new RealProcessRunner(dryRun ?? false);
@@ -1194,11 +1240,11 @@ export function buildCli(): Command {
         // Determine files to decrypt
         let files: string[] = fileArgs;
         if (files.length === 0) {
-          files = await findEncryptedEnvFiles(Deno.cwd());
+          files = await findEncryptedEnvFiles(Deno.cwd(), encryptedFileNames);
         }
 
         if (files.length === 0) {
-          console.log("No .env.enc files to decrypt.");
+          console.log("No configured encrypted dotenv files to decrypt.");
           return;
         }
 
@@ -1221,7 +1267,9 @@ export function buildCli(): Command {
         if (hasErrors) Deno.exit(ExitCode.DriftOrValidation);
       } catch (err: unknown) {
         console.error(`error: ${err instanceof Error ? err.message : String(err)}`);
-        Deno.exit(ExitCode.MissingDependency);
+        Deno.exit(
+          err instanceof SecretConfigError ? ExitCode.UserConfigError : ExitCode.MissingDependency,
+        );
       }
     });
 
@@ -1237,6 +1285,7 @@ export function buildCli(): Command {
 
         const result = await deployPipeline({
           cwd: Deno.cwd(),
+          configPath: options.config as string | undefined,
           profile,
           stacks: stackArgs.length > 0 ? stackArgs : undefined,
           dryRun,
@@ -1246,7 +1295,9 @@ export function buildCli(): Command {
         for (const e of result.errors) console.error(`error: ${e}`);
 
         if (result.errors.length > 0) {
-          Deno.exit(ExitCode.DriftOrValidation);
+          Deno.exit(
+            result.configError ? ExitCode.UserConfigError : ExitCode.DriftOrValidation,
+          );
         }
 
         if (result.warnings.length === 0) {
@@ -1254,20 +1305,24 @@ export function buildCli(): Command {
         }
       } catch (err: unknown) {
         console.error(`error: ${err instanceof Error ? err.message : String(err)}`);
-        Deno.exit(ExitCode.UnexpectedError);
+        Deno.exit(
+          err instanceof SecretConfigError ? ExitCode.UserConfigError : ExitCode.UnexpectedError,
+        );
       }
     });
 
   // secrets clean
-  secretsCmd.command("clean", "Remove decrypted .env files securely (shred + rm).")
+  secretsCmd.command("clean", "Remove configured decrypted dotenv files securely (shred + rm).")
     .option("--dry-run", "Print planned actions without executing.")
     .action(async (options: Record<string, unknown>) => {
       try {
         const dryRun = options.dryRun as boolean | undefined;
         const cwd = Deno.cwd();
 
-        // Find .env files that have .env.enc counterparts
-        const encFiles = await findEncryptedEnvFiles(cwd);
+        const encryptedFileNames = await resolveSecretEncryptedFileNames(options, cwd);
+
+        // Find configured encrypted files and derive their plaintext paths.
+        const encFiles = await findEncryptedEnvFiles(cwd, encryptedFileNames);
         const decryptedFiles = encFiles.map((f) => f.replace(/\.enc$/, ""));
 
         if (decryptedFiles.length === 0) {
@@ -1293,15 +1348,24 @@ export function buildCli(): Command {
         }
       } catch (err: unknown) {
         console.error(`error: ${err instanceof Error ? err.message : String(err)}`);
-        Deno.exit(ExitCode.UnexpectedError);
+        Deno.exit(
+          err instanceof SecretConfigError ? ExitCode.UserConfigError : ExitCode.UnexpectedError,
+        );
       }
     });
 
   // secrets check
-  secretsCmd.command("check", "Check secrets tooling availability.")
-    .action(async () => {
+  secretsCmd.command("check", "Check configured encrypted files and secrets tooling availability.")
+    .action(async (options?: Record<string, unknown> | void) => {
       try {
+        const encryptedFileNames = await resolveSecretEncryptedFileNames(options ?? {}, Deno.cwd());
+        const encryptedFiles = await findEncryptedEnvFiles(Deno.cwd(), encryptedFileNames);
         const runner = new RealProcessRunner(false);
+
+        console.log(`Encrypted files discovered: ${encryptedFiles.length}`);
+        for (const file of encryptedFiles) {
+          console.log(`  ${file}`);
+        }
 
         // Check tooling (throws if missing)
         try {
@@ -1325,11 +1389,16 @@ export function buildCli(): Command {
         }
 
         console.log("\nAll secrets tooling is available.");
+        console.log(`  encrypted files: ${encryptedFileNames.join(", ")}`);
       } catch (err: unknown) {
         console.error(`error: ${err instanceof Error ? err.message : String(err)}`);
-        Deno.exit(ExitCode.UnexpectedError);
+        Deno.exit(
+          err instanceof SecretConfigError ? ExitCode.UserConfigError : ExitCode.UnexpectedError,
+        );
       }
     });
+
+  cli.command("secrets", secretsCmd);
 
   // --- env (issue #14) ---
   const envCmd = cli.command(

@@ -9,6 +9,8 @@
 export interface DeployPipelineResult {
   warnings: string[];
   errors: string[];
+  /** True when the pipeline stopped because configuration could not be resolved. */
+  configError?: boolean;
 }
 
 /** Options for the deploy pipeline. */
@@ -17,6 +19,8 @@ export interface DeployPipelineOptions {
   cwd: string;
   /** Active profile name. */
   profile?: string;
+  /** Explicit .stackctl config path. */
+  configPath?: string;
   /** Stack names to target (undefined = all). */
   stacks?: string[];
   /** Dry-run: show every step without mutation. */

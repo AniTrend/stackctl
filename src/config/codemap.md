@@ -14,7 +14,8 @@ Core files:
   `ResolvedConfig`, and shared `ExitCode` constants.
 - `defaults.ts`: Provides `DEFAULT_CONFIG`, the base layer for resolution.
 - `merge.ts`: Provides generic deep merge helpers used to combine config layers.
-- `validate.ts`: Validates required and optional config fields and returns all validation errors.
+- `validate.ts`: Validates required and optional config fields, normalizes encrypted dotenv
+  filenames through `normalizeEncryptedFileNames`, and returns all validation errors.
 - `load.ts`: Discovers config files, loads YAML, applies merge order, validates the result, and
   returns `ResolvedConfig`.
 - `init.ts`: Generates `.stackctl` and optional `.stackctl.<profile>` templates, with preset,

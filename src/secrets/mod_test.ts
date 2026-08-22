@@ -19,6 +19,7 @@ import {
   ensureTooling,
   findEncryptedEnvFiles,
   findEnvExampleFiles,
+  findPlaintextEnvFilesToEncrypt,
 } from "./mod.ts";
 
 // ---------------------------------------------------------------------------
@@ -283,6 +284,24 @@ Deno.test("decryptEnvFile: builds correct sops decrypt command with dotenv types
   await Deno.remove(tmp, { recursive: true });
 });
 
+Deno.test("decryptEnvFile: strips only the trailing .enc suffix", async () => {
+  const tmp = await makeTempDir();
+  const encPath = `${tmp}/laravel.env.enc`;
+  await Deno.writeTextFile(encPath, "encrypted sops data");
+
+  const runner = new FakeProcessRunner([{
+    match: ["sops", "--decrypt"],
+    result: successResult("KEY=value"),
+  }]);
+
+  const result = await decryptEnvFile(encPath, runner);
+
+  assertEquals(result.success, true);
+  assertEquals(result.outputPath, `${tmp}/laravel.env`);
+
+  await Deno.remove(tmp, { recursive: true });
+});
+
 Deno.test("decryptEnvFile: does NOT pass --age flag", async () => {
   const tmp = await makeTempDir();
   const encPath = `${tmp}/.env.enc`;
@@ -394,8 +413,9 @@ Deno.test("findEncryptedEnvFiles: finds .env.enc files", async () => {
 
   await Deno.mkdir(`${tmp}/services/web`, { recursive: true });
   await Deno.writeTextFile(`${tmp}/services/web/.env.enc`, "encrypted content");
+  await Deno.writeTextFile(`${tmp}/services/web/laravel.env.enc`, "encrypted content");
 
-  const files = await findEncryptedEnvFiles(tmp);
+  const files = await findEncryptedEnvFiles(tmp, [".env.enc"]);
 
   assertEquals(files.length, 1);
   assertStringIncludes(files[0], ".env.enc");
@@ -412,7 +432,7 @@ Deno.test("findEncryptedEnvFiles: skips node_modules", async () => {
   await Deno.mkdir(`${tmp}/services/api`, { recursive: true });
   await Deno.writeTextFile(`${tmp}/services/api/.env.enc`, "valid encrypted");
 
-  const files = await findEncryptedEnvFiles(tmp);
+  const files = await findEncryptedEnvFiles(tmp, [".env.enc"]);
 
   assertEquals(files.length, 1);
   assertStringIncludes(files[0], "services/api/.env.enc");
@@ -423,9 +443,58 @@ Deno.test("findEncryptedEnvFiles: skips node_modules", async () => {
 Deno.test("findEncryptedEnvFiles: no files found returns empty array", async () => {
   const tmp = await makeTempDir();
 
-  const files = await findEncryptedEnvFiles(tmp);
+  const files = await findEncryptedEnvFiles(tmp, [".env.enc"]);
 
   assertEquals(files.length, 0);
+
+  await Deno.remove(tmp, { recursive: true });
+});
+
+Deno.test("findEncryptedEnvFiles: empty filename list uses .env.enc default", async () => {
+  const tmp = await makeTempDir();
+
+  await Deno.writeTextFile(`${tmp}/.env.enc`, "encrypted");
+  await Deno.writeTextFile(`${tmp}/laravel.env.enc`, "encrypted");
+
+  const files = await findEncryptedEnvFiles(tmp, []);
+
+  assertEquals(files.length, 1);
+  assertStringIncludes(files[0], ".env.enc");
+
+  await Deno.remove(tmp, { recursive: true });
+});
+
+Deno.test("findEncryptedEnvFiles: discovers multiple configured filenames", async () => {
+  const tmp = await makeTempDir();
+
+  await Deno.mkdir(`${tmp}/services/web`, { recursive: true });
+  await Deno.writeTextFile(`${tmp}/services/web/.env.enc`, "encrypted");
+  await Deno.writeTextFile(`${tmp}/services/web/laravel.env.enc`, "encrypted");
+
+  const files = await findEncryptedEnvFiles(tmp, [".env.enc", "laravel.env.enc"]);
+
+  assertEquals(files.length, 2);
+  assertEquals(files.some((file) => file.endsWith("/.env.enc")), true);
+  assertEquals(files.some((file) => file.endsWith("/laravel.env.enc")), true);
+
+  await Deno.remove(tmp, { recursive: true });
+});
+
+Deno.test("findPlaintextEnvFilesToEncrypt: maps names and filters counterparts", async () => {
+  const tmp = await makeTempDir();
+
+  await Deno.mkdir(`${tmp}/services/web`, { recursive: true });
+  await Deno.writeTextFile(`${tmp}/services/web/.env`, "plaintext");
+  await Deno.writeTextFile(`${tmp}/services/web/.env.enc`, "encrypted");
+  await Deno.writeTextFile(`${tmp}/services/web/laravel.env`, "plaintext");
+
+  const files = await findPlaintextEnvFilesToEncrypt(tmp, [
+    ".env.enc",
+    "laravel.env.enc",
+  ]);
+
+  assertEquals(files.length, 1);
+  assertStringIncludes(files[0], "laravel.env");
 
   await Deno.remove(tmp, { recursive: true });
 });
@@ -574,8 +643,54 @@ env:
   await Deno.remove(tmp, { recursive: true });
 });
 
+Deno.test("deployPipeline: discovers all configured encrypted filenames", async () => {
+  const tmp = await makeTempDir();
+
+  await Deno.mkdir(`${tmp}/services/web`, { recursive: true });
+  await Deno.writeTextFile(`${tmp}/services/web/.env.enc`, "encrypted");
+  await Deno.writeTextFile(`${tmp}/services/web/laravel.env.enc`, "encrypted");
+  await Deno.writeTextFile(
+    `${tmp}/.stackctl`,
+    `project: test
+stack:
+  directory: stacks
+  names:
+    - web
+  network: traefik
+render:
+  outputDirectory: .rendered
+env:
+  activeName: .env
+secrets:
+  encryptedFileName:
+    - .env.enc
+    - laravel.env.enc`,
+  );
+
+  const result = await deployPipeline({ cwd: tmp, dryRun: true });
+
+  assertEquals(result.errors, []);
+  assertEquals(result.warnings.some((warning) => warning.includes("2 configured")), true);
+
+  await Deno.remove(tmp, { recursive: true });
+});
+
 Deno.test("deployPipeline: no .env.enc files returns warning", async () => {
   const tmp = await makeTempDir();
+
+  await Deno.writeTextFile(
+    `${tmp}/.stackctl`,
+    `project: test
+stack:
+  directory: stacks
+  names:
+    - web
+  network: traefik
+render:
+  outputDirectory: .rendered
+env:
+  activeName: .env`,
+  );
 
   const runner = FakeProcessRunnerBuilder.success().build();
 
@@ -615,38 +730,25 @@ Deno.test("deployPipeline: skips non-existent .stackctl config gracefully", asyn
 
   // Should fail because no .stackctl config exists
   assertEquals(result.errors.length > 0, true);
+  assertEquals(result.configError, true);
+  // Config resolution must happen before any encrypted file is decrypted.
+  assertEquals(runner.commands.length, 0);
 
   await Deno.remove(tmp, { recursive: true });
 });
 
 // ---------------------------------------------------------------------------
-// Integration: ensure sops/age requirement is checked before file mutation
+// Integration: ensure configuration is checked before discovery and mutation
 // ---------------------------------------------------------------------------
 
-Deno.test("ensureTooling: called before any mutation in deployPipeline", async () => {
+Deno.test("deployPipeline: resolves config before discovery", async () => {
   const tmp = await makeTempDir();
 
-  // No .env.enc files, no config — ensureTooling should still be called
-  // but since we pass the runner explicitly and there are no configured
-  // responses for which, this should throw
-
   const runner = new FakeProcessRunner([]);
+  const result = await deployPipeline({ cwd: tmp, processRunner: runner });
 
-  try {
-    await deployPipeline({
-      cwd: tmp,
-      processRunner: runner,
-    });
-    // Should reach here because no .env.enc files = early return
-    // before ensureTooling is called? Actually deployPipeline doesn't call
-    // ensureTooling upfront in the current implementation — it finds files first.
-  } catch {
-    // Expected if runner throws
-  }
-
-  // This test verifies that the structure is correct.
-  // The key invariant: if .env.enc files exist and sops/age are missing,
-  // the pipeline should fail BEFORE mutation (which it does via the sops command failing).
+  assertEquals(result.configError, true);
+  assertEquals(runner.commands.length, 0);
 
   await Deno.remove(tmp, { recursive: true });
 });

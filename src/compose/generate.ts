@@ -18,6 +18,7 @@ import {
   stripComposeOnlyKeys,
 } from "./transform.ts";
 import { collectAllNamedVolumes } from "./volumes.ts";
+import { collectAllServiceNetworkRefs } from "./networks.ts";
 import type { ComposeData, ServiceDef } from "./types.ts";
 import type { OverrideEntry } from "../config/types.ts";
 
@@ -38,6 +39,8 @@ export interface GenerateOptions {
   overrides?: (OverrideEntry | string)[];
   /** Extra directories to skip during discovery (from stack.skipDirectories). */
   skipDirs?: string[];
+  /** Physical name for the generated external default network. */
+  networkName: string;
 }
 
 export interface GenerateResult {
@@ -50,12 +53,6 @@ export interface GenerateResult {
   /** Files that were (or would be) written. */
   files: string[];
 }
-
-// ---------------------------------------------------------------------------
-// Constants
-// ---------------------------------------------------------------------------
-
-const NETWORK_NAME = "traefik-public";
 
 // ---------------------------------------------------------------------------
 // Entry point
@@ -93,6 +90,13 @@ export async function generateStacks(
     return result;
   }
 
+  if (typeof options.networkName !== "string" || options.networkName.trim() === "") {
+    for (const stackName of targetStacks) {
+      result.errors.push(`Stack "${stackName}": networkName is required`);
+    }
+    return result;
+  }
+
   // 3. Ensure output directory exists
   if (!options.dryRun) {
     await ensureDir(outputDir);
@@ -103,7 +107,7 @@ export async function generateStacks(
     try {
       const composePaths = discovery.stacks[stackName];
       if (!composePaths || composePaths.length === 0) {
-        result.errors.push(`No compose files found for stack "${stackName}"`);
+        result.errors.push(`Stack "${stackName}": No compose files found`);
         continue;
       }
 
@@ -111,6 +115,7 @@ export async function generateStacks(
         stackName,
         composePaths,
         options.repoRoot,
+        options.networkName,
         options.overrides,
       );
 
@@ -124,9 +129,12 @@ export async function generateStacks(
         result.files.push(outPath);
       }
     } catch (err: unknown) {
-      result.errors.push(
-        `Stack "${stackName}": ${err instanceof Error ? err.message : String(err)}`,
-      );
+      const reasons = err instanceof StackValidationError
+        ? err.reasons
+        : [err instanceof Error ? err.message : String(err)];
+      for (const reason of reasons) {
+        result.errors.push(`Stack "${stackName}": ${reason}`);
+      }
     }
   }
 
@@ -141,6 +149,7 @@ async function generateSingleStack(
   _stackName: string,
   composePaths: string[],
   repoRoot: string,
+  networkName: string,
   overrides?: (OverrideEntry | string)[],
 ): Promise<string> {
   // 1. Load all compose files + fragments
@@ -211,12 +220,42 @@ async function generateSingleStack(
   }
 
   // Networks
-  output.networks = {
+  const preservedNetworks: Record<string, unknown> = {};
+  for (const [name, declaration] of Object.entries(merged.networks ?? {})) {
+    if (name !== "default") preservedNetworks[name] = declaration;
+  }
+  const outputNetworks = {
+    ...preservedNetworks,
     default: {
-      name: NETWORK_NAME,
+      name: networkName,
       external: true,
     },
   };
+  output.networks = outputNetworks;
+
+  const networkErrors: string[] = [];
+  const serviceNetworkRefs = collectAllServiceNetworkRefs(merged.services);
+  for (const [serviceName, service] of Object.entries(merged.services ?? {})) {
+    const hasExplicitNetworks = Object.prototype.hasOwnProperty.call(service, "networks");
+    if (service.network_mode !== undefined && hasExplicitNetworks) {
+      networkErrors.push(
+        `Service ${serviceName} declares both network_mode and networks; ` +
+          "these are mutually exclusive in Docker Compose.",
+      );
+    }
+  }
+
+  const declaredNetworks = new Set(Object.keys(outputNetworks));
+  for (const ref of serviceNetworkRefs) {
+    if (!declaredNetworks.has(ref.networkName)) {
+      networkErrors.push(
+        `Service ${ref.serviceName} references undeclared network "${ref.networkName}".`,
+      );
+    }
+  }
+  if (networkErrors.length > 0) {
+    throw new StackValidationError(networkErrors);
+  }
 
   // Volumes (only if named volumes exist)
   if (namedVolumes.length > 0) {
@@ -235,4 +274,11 @@ async function generateSingleStack(
     noRefs: true,
   } as Record<string, unknown>);
   return header + body;
+}
+
+class StackValidationError extends Error {
+  constructor(readonly reasons: string[]) {
+    super(reasons.join(" "));
+    this.name = "StackValidationError";
+  }
 }

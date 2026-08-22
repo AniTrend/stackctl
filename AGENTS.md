@@ -45,7 +45,7 @@ These are enforced by CI. Match the repo style; the formatter is the authority.
 src/
   cli/mod.ts         — All CLI commands (one large file, ~1600 lines). Uses @cliffy/command.
   config/            — Config loading, merging, validation, init. Exports from mod.ts.
-  compose/           — Docker Compose discovery, generation, merging, transform, reload, sync, plan.
+  compose/           — Docker Compose discovery, generation, merging, transform, network validation, reload, sync, plan.
   render/            — ${VAR} interpolation in compose YAML.
   docker/            — Docker / Swarm CLI wrappers (stack deploy, rm, ps, services, swarm status, etc.).
   secrets/           — SOPS + age integration for encrypting .env files.

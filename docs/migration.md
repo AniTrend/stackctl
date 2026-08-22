@@ -78,31 +78,58 @@ Create a `.stackctl` file (generated via `stackctl init`):
 project: myproject
 
 stack:
-  # Root directory for service compose files (each must declare x-stack metadata)
+  # Directory used by doctor and sync to locate generated stack files
+  # (generate defaults to <repoRoot>/stacks instead)
   directory: ./stack
-  # Stack names to manage (empty = all discovered)
-  names: []
+  # Stack names to manage (must contain at least one name)
+  names:
+    - app
   # Default Docker network
   network: myproject_default
-  # Override files (profile or explicit)
-  overrides: []
+  # Reserved for future use; currently does not affect generated output
+  networkDriver: overlay
 
 render:
   # Output directory for rendered YAML
   outputDirectory: ./.rendered
-  # Fail on unresolved variables
-  strict: false
+
+secrets:
+  # One encrypted dotenv filename, or multiple filenames to discover
+  encryptedFileName: [".env.enc", ".env.production.enc"]
 ```
 
 ### Converting Environment Variables
 
-| Old Environment Variable | New Config Field                           | Example            |
-| ------------------------ | ------------------------------------------ | ------------------ |
-| `COMPOSE_DIR`            | `stack.directory`                          | `./docker-compose` |
-| `RENDER_DIR`             | `render.outputDirectory`                   | `./.rendered`      |
-| `STACKS_DIR`             | No equivalent (generated to `stacks/`)     | —                  |
-| `STACK_PREFIX`           | `project`                                  | `mystack`          |
-| `STACKCTL_PROFILE`       | `--profile` flag or `STACKCTL_PROFILE` env | `dev`              |
+| Old Environment Variable | New Config Field                           | Example               |
+| ------------------------ | ------------------------------------------ | --------------------- |
+| `COMPOSE_DIR`            | No direct equivalent                        | Repository-root scan |
+| `RENDER_DIR`             | `render.outputDirectory`                   | `./.rendered`         |
+| `STACKS_DIR`             | No equivalent (generated to `stacks/`)     | N/A                   |
+| `STACK_PREFIX`           | `project`                                  | `mystack`             |
+| `STACKCTL_PROFILE`       | `--profile` flag or `STACKCTL_PROFILE` env | `dev`                 |
+
+`stack.directory` is not the source directory for generation. The `generate` command recursively
+discovers exact `docker-compose.yml` and `docker-compose.yaml` files from the repository root and
+writes generated files to `<repoRoot>/stacks` by default, unless `--output-dir` is provided. The
+configured `stack.directory` is used by `doctor` and `sync` when locating generated stack files.
+
+The `secrets.encryptedFileName` field accepts either one encrypted dotenv filename or a list of
+filenames. When a list is configured, secrets commands discover all matching files recursively,
+subject to the usual skipped directories. When no `.stackctl` config file exists, encrypt, decrypt,
+clean, and check fall back to the default `[".env.enc"]` list. `secrets deploy` requires a valid
+`.stackctl` config. When `secrets encrypt` is run without explicit file arguments, it derives
+plaintext filenames by stripping `.enc` from each configured encrypted name, walks for those
+plaintext files, and encrypts only the ones without an existing encrypted counterpart.
+
+Env status, env audit, and `doctor` encrypted-file checks currently support only `.env.enc` and do
+not discover multiple configured encrypted filenames. This is a known limitation planned for a
+future release.
+
+Generation validates service network references against the final top-level declarations. A service
+referencing an undeclared network produces an error and the stack is not generated or deployed. A
+service declaring both `network_mode` and explicit `networks` produces an error because Docker
+Compose considers these mutually exclusive. Services using `network_mode` without explicit
+`networks` are allowed and skip network validation.
 
 ## Command Parity
 
@@ -148,11 +175,11 @@ echo "STACKCTL_PROFILE=${STACKCTL_PROFILE:-dev}"
 ### Step 2: Run `stackctl init`
 
 ```bash
-# Interactive detection (scans for docker-compose files)
-stackctl init
+# Detect repository layout (scans for compose files)
+stackctl init --detect
 
 # Or with explicit values
-stackctl init --project myproject --preset standard
+stackctl init --preset standard
 ```
 
 This creates `.stackctl` in your project root. Edit it to match your recorded configuration from
@@ -170,6 +197,9 @@ Fixes any issues reported:
 - Invalid or missing `.stackctl` config
 - Missing override files
 - Missing stack directories
+
+The `doctor --fix-volumes` option is exposed but not yet implemented. It reports this status and
+does not create missing external volumes.
 
 ### Step 4: Dry-Run a Deployment
 
@@ -250,6 +280,11 @@ Override files are applied _after_ profile merging but _before_ render.
 `stackctl` uses the `x-stack` compose metadata key to group docker-compose files into
 named stacks during discovery and generation. Every compose file must declare which
 stack it belongs to.
+
+Discovery recursively scans the repository root only for files named exactly
+`docker-compose.yml` or `docker-compose.yaml`. Files named `compose.yml`, `compose.yaml`, or
+other variants such as `docker-compose.dev.yml` are not discovered by generation. Matching files
+must also declare `x-stack` metadata.
 
 ### Supported Forms
 
@@ -364,9 +399,10 @@ docker swarm init
 ✗ Stack "myapp" not found in /path/to/project
 ```
 
-Check that your compose files declare `x-stack` metadata and are located within the
-configured `stack.directory`. See [Compose Metadata (`x-stack`)](#compose-metadata-x-stack)
-for supported forms.
+Check that your compose files use the exact names `docker-compose.yml` or `docker-compose.yaml`,
+declare `x-stack` metadata, and are located under the repository root. `stack.directory` is used by
+`doctor` and `sync` for generated stack files, not as the generation source directory. See
+[Compose Metadata (`x-stack`)](#compose-metadata-x-stack) for supported forms.
 
 ```yaml
 # docker-compose.yml -- either form works:
@@ -386,18 +422,16 @@ Common issues:
 
 - **Missing `project`**: Set the project name in `.stackctl`
 - **Missing `stack.network`**: Set the Docker network name
-- **Empty `stack.names`**: Leave as `[]` to discover all stacks, or list specific stack names
+- **Empty `stack.names`**: Provide at least one stack name; an empty list is rejected
 - **Invalid `render.outputDirectory`**: Must be a valid path
 
 ### Unresolved Environment Variables
 
-In strict mode (`render.strict: true`), unused variables cause failure. Switch to non-strict mode or
-provide the variables:
+In strict mode (`stackctl render --strict`), unresolved variables cause failure. Strictness is a
+CLI option, not a config field. Run without `--strict` for non-strict mode or provide the
+variables:
 
 ```bash
-# Non-strict mode
-echo 'render:\n  strict: false' >> .stackctl
-
 # Provide variable
 export MY_VAR=value
 stackctl up
@@ -452,7 +486,10 @@ This enables drift detection in CI.
 ### Signal Handling
 
 - **Old**: Ctrl-C may leave processes running
-- **New**: SIGINT is forwarded to child processes; `secrets deploy` runs cleanup on interruption
+- **New**: Commands that stream child process output (e.g. `up --logs`, `logs`) forward SIGINT
+  to the child. Most commands use non-streaming execution and do not forward signals. Secrets
+  cleanup is not automatic after an interrupted deployment; run `stackctl secrets clean` when
+  needed.
 
 ## Using stackctl in GitHub Actions
 
